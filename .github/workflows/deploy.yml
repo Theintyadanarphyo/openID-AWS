@@ -1,0 +1,102 @@
+name: Deployment
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get code
+        uses: actions/checkout@v4
+
+      - name: Load & cache dependencies
+        id: cache-deps
+        uses: ./.github/actions/cached-deps
+        with:
+          caching: 'false'
+
+      - name: Output information
+        run: echo "Cache used? ${{ steps.cache-deps.outputs.used-cache }}"
+
+      - name: Lint code
+        run: npm run lint
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get code
+        uses: actions/checkout@v4
+
+      - name: Load & cache dependencies
+        uses: ./.github/actions/cached-deps
+
+      - name: Test code
+        id: run-tests
+        run: npm run test
+
+      - name: Upload test report
+        if: failure() && steps.run-tests.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-report
+          path: test.json
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get code
+        uses: actions/checkout@v4
+
+      - name: Load & cache dependencies
+        uses: ./.github/actions/cached-deps
+
+      - name: Build website
+        run: npm run build
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-files
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+      - name: Get code
+        uses: actions/checkout@v4
+
+      - name: Get build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: dist-files
+          path: ./dist
+
+      - name: Configure AWS Credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::450226343468:role/GitHubDemo1
+          aws-region: us-east-1
+
+      - name: Check AWS identity
+        run: aws sts get-caller-identity
+
+      - name: Check S3 buckets
+        run: aws s3 ls
+
+      - name: Deploy to S3
+        run: |
+          aws s3 sync ./dist s3://gha-security-hosting-demo
+
+      - name: Output information
+        run: echo "Deployment completed successfully!"
+
